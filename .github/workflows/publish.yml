@@ -1,0 +1,52 @@
+name: 상품 목록을 사이트에 올리기
+
+# 입력 웹(VM 111)이 list.csv 를 올리면 사주첩의 docs/js/nshop-items.json 을 새로 만들어 넣는다 → 9개 사이트가 같이 읽는다.
+# 가격 검사처럼 잇달아 올라오면 앞의 것은 멈추고 마지막 것만(40초 조용해지면) 올린다. 매일 00:10 사주첩 작업은 대비용으로 그대로 둔다.
+on:
+  push:
+    branches: [main, try]
+    paths: [list.csv]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 잠깐 기다리기 (잇달아 올라오면 마지막 것만)
+        if: github.event_name == 'push'
+        run: sleep 40
+      - uses: actions/checkout@v7
+        with:
+          path: list
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Seonhaesoo/sajucheop
+          ssh-key: ${{ secrets.SITE_KEY }}
+          path: site
+          sparse-checkout: |
+            tools
+            docs/js
+      - name: 목록 만들어 올리기
+        working-directory: site
+        run: |
+          node tools/build-nshop.mjs ../list/list.csv
+          git add docs/js/nshop-items.json
+          if git diff --cached --quiet; then echo "바뀐 것 없음"; exit 0; fi
+          git config user.name 'sajucheop-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git commit -q -m '쇼핑커넥트 상품 목록 갱신'
+          for i in 1 2 3 4; do
+            git push -q origin HEAD:main && exit 0
+            sleep 4
+            git pull -q --rebase origin main
+          done
+          exit 1
